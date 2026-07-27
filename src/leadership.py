@@ -12,20 +12,18 @@ import pandas as pd
 from groq import Groq
 
 import config
+from src.normalize import (
+    DEAL_COLUMN_ALIASES,
+    WORK_ORDER_COLUMN_ALIASES,
+    resolve_column,
+)
 
 MAX_TOKENS = 2048
 
-STALLED_KEYWORDS = ("stalled", "stuck", "blocked")
-
-
-def _find_column(df, keywords):
-    if df is None or df.empty:
-        return None
-    for col in df.columns:
-        col_lower = col.lower()
-        if any(keyword in col_lower for keyword in keywords):
-            return col
-    return None
+# A deal is "at risk" if it is stalled/on-hold but NOT yet resolved. Already
+# won ("G. Project Won") or lost ("L. Project Lost", "Dead") deals are
+# excluded — they are decided, not at risk.
+STALLED_KEYWORDS = ("stalled", "stuck", "blocked", "hold", "pause", "struck")
 
 
 def _is_unparseable(value):
@@ -52,14 +50,12 @@ def _aggregate_deals(deals_df):
             "at_risk_deals": [],
         }
 
-    value_col = _find_column(deals_df, ("value", "amount", "price", "revenue", "budget", "cost"))
-    stage_col = _find_column(deals_df, ("stage",))
-    sector_col = _find_column(deals_df, ("sector",))
-    status_col = _find_column(deals_df, ("status",))
-    close_date_col = _find_column(
-        deals_df, ("close date", "close_date", "closedate")
-    ) or _find_column(deals_df, ("date",))
-    name_col = _find_column(deals_df, ("name",))
+    value_col = resolve_column(deals_df, DEAL_COLUMN_ALIASES["value"], ("value", "amount"))
+    stage_col = resolve_column(deals_df, DEAL_COLUMN_ALIASES["stage"], ("stage",))
+    sector_col = resolve_column(deals_df, DEAL_COLUMN_ALIASES["sector"], ("sector",))
+    status_col = resolve_column(deals_df, DEAL_COLUMN_ALIASES["status"], ("status",))
+    close_date_col = resolve_column(deals_df, DEAL_COLUMN_ALIASES["close_date"], ("date",))
+    name_col = resolve_column(deals_df, DEAL_COLUMN_ALIASES["name"], ("name",))
 
     # Pipeline value by stage + total.
     pipeline_value_by_stage = {}
@@ -140,29 +136,55 @@ def _aggregate_deals(deals_df):
     }
 
 
-def _aggregate_workorders(workorders_df):
-    """Pre-aggregate work orders into completed/in-progress/other counts."""
-    if workorders_df is None or workorders_df.empty:
-        return {"total_count": 0, "completed_count": 0, "in_progress_count": 0, "other_count": 0}
+# Substrings that mark a work order as finished, matched case-insensitively
+# against the real Execution Status vocabulary (Completed, Partial Completed,
+# Executed until current month, Ongoing, Not Started, Pause / struck, ...).
+_COMPLETED_MARKERS = ("completed", "closed")
+_IN_PROGRESS_MARKERS = ("ongoing", "executed", "in progress", "progress")
 
-    status_col = _find_column(workorders_df, ("status",))
+
+def _aggregate_workorders(workorders_df):
+    """Pre-aggregate work orders: full status breakdown plus completed /
+    in-progress / other rollups derived from the real status vocabulary."""
+    if workorders_df is None or workorders_df.empty:
+        return {
+            "total_count": 0,
+            "status_breakdown": {},
+            "completed_count": 0,
+            "in_progress_count": 0,
+            "other_count": 0,
+        }
+
+    status_col = resolve_column(workorders_df, WORK_ORDER_COLUMN_ALIASES["status"], ("status",))
     total_count = int(len(workorders_df))
 
     if not status_col:
         return {
             "total_count": total_count,
+            "status_breakdown": {},
             "completed_count": None,
             "in_progress_count": None,
             "other_count": None,
         }
 
-    statuses = workorders_df[status_col].astype(str).str.strip().str.lower()
-    completed_count = int((statuses == "completed").sum())
-    in_progress_count = int((statuses == "in progress").sum())
+    status_breakdown = {
+        str(status): int(count)
+        for status, count in workorders_df[status_col].value_counts(dropna=True).items()
+    }
+
+    statuses = workorders_df[status_col].dropna().astype(str).str.strip().str.lower()
+    completed_count = int(statuses.apply(
+        lambda s: any(m in s for m in _COMPLETED_MARKERS)
+    ).sum())
+    in_progress_count = int(statuses.apply(
+        lambda s: any(m in s for m in _IN_PROGRESS_MARKERS)
+        and not any(m in s for m in _COMPLETED_MARKERS)
+    ).sum())
     other_count = total_count - completed_count - in_progress_count
 
     return {
         "total_count": total_count,
+        "status_breakdown": status_breakdown,
         "completed_count": completed_count,
         "in_progress_count": in_progress_count,
         "other_count": other_count,
@@ -206,6 +228,8 @@ of guessing a value or omitting the section.
 2. Keep prose minimal: this is a scan-in-30-seconds leadership brief, not a \
 narrative report.
 3. The "Data Quality" section must be exactly one line.
+4. All monetary values are masked Indian Rupee (INR) amounts — prefix with ₹ \
+and treat them as relative/masked figures, not exact revenue.
 """
 
 

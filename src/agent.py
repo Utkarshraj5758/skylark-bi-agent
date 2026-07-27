@@ -12,13 +12,18 @@ import pandas as pd
 from groq import Groq
 
 import config
+from src.normalize import (
+    DEAL_COLUMN_ALIASES,
+    WORK_ORDER_COLUMN_ALIASES,
+    resolve_column,
+)
 
 MAX_TOKENS = 2048
 
 TOP_N_DEALS = 10
 TOP_N_WORK_ORDERS = 10
 
-STALLED_KEYWORDS = ("stalled", "stuck", "blocked")
+STALLED_KEYWORDS = ("stalled", "stuck", "blocked", "hold", "pause", "struck")
 
 
 def _describe_schema(df, label):
@@ -70,17 +75,11 @@ metric, or which board it refers to — ask a clarifying question instead of \
 guessing at intent.
 4. Show your reasoning briefly (what you filtered/summed/counted) so the \
 caveats are traceable to the numbers.
+5. All monetary figures are masked Indian Rupee (INR) amounts — label them \
+with ₹ and note they are masked/relative values, not exact revenue. Deal \
+values come from the "Masked Deal value" column and work order costs from a \
+masked Rupee amount column.
 """
-
-
-def _find_column(df, keywords):
-    if df is None or df.empty:
-        return None
-    for col in df.columns:
-        col_lower = col.lower()
-        if any(keyword in col_lower for keyword in keywords):
-            return col
-    return None
 
 
 def _is_unparseable(value):
@@ -115,14 +114,12 @@ def _aggregate_deals(deals_df):
             "null_pct_key_columns": {},
         }
 
-    value_col = _find_column(deals_df, ("value", "amount", "price", "revenue", "budget", "cost"))
-    stage_col = _find_column(deals_df, ("stage",))
-    sector_col = _find_column(deals_df, ("sector",))
-    status_col = _find_column(deals_df, ("status",))
-    close_date_col = _find_column(
-        deals_df, ("close date", "close_date", "closedate")
-    ) or _find_column(deals_df, ("date",))
-    name_col = _find_column(deals_df, ("name",))
+    value_col = resolve_column(deals_df, DEAL_COLUMN_ALIASES["value"], ("value", "amount"))
+    stage_col = resolve_column(deals_df, DEAL_COLUMN_ALIASES["stage"], ("stage",))
+    sector_col = resolve_column(deals_df, DEAL_COLUMN_ALIASES["sector"], ("sector",))
+    status_col = resolve_column(deals_df, DEAL_COLUMN_ALIASES["status"], ("status",))
+    close_date_col = resolve_column(deals_df, DEAL_COLUMN_ALIASES["close_date"], ("date",))
+    name_col = resolve_column(deals_df, DEAL_COLUMN_ALIASES["name"], ("name",))
 
     # Stage counts + values.
     stage_summary = {}
@@ -210,14 +207,17 @@ def _aggregate_workorders(workorders_df):
             "work_order_count": 0,
             "status_counts": {},
             "type_breakdown": {},
+            "sector_breakdown": {},
             "top_10_by_cost": [],
             "total_cost": None,
+            "cost_column": None,
         }
 
-    status_col = _find_column(workorders_df, ("status",))
-    type_col = _find_column(workorders_df, ("type",))
-    cost_col = _find_column(workorders_df, ("cost", "amount", "price", "value", "budget"))
-    name_col = _find_column(workorders_df, ("name",))
+    status_col = resolve_column(workorders_df, WORK_ORDER_COLUMN_ALIASES["status"], ("status",))
+    type_col = resolve_column(workorders_df, WORK_ORDER_COLUMN_ALIASES["type"], ("type",))
+    cost_col = resolve_column(workorders_df, WORK_ORDER_COLUMN_ALIASES["cost"], ("cost", "amount"))
+    name_col = resolve_column(workorders_df, WORK_ORDER_COLUMN_ALIASES["name"], ("name",))
+    sector_col = resolve_column(workorders_df, WORK_ORDER_COLUMN_ALIASES["sector"], ("sector",))
 
     status_counts = {}
     if status_col:
@@ -252,6 +252,15 @@ def _aggregate_workorders(workorders_df):
                 wo["type"] = row[type_col]
             top_work_orders.append(wo)
 
+    sector_breakdown = {}
+    if sector_col:
+        for sector, group in workorders_df.groupby(sector_col):
+            entry = {"count": int(len(group))}
+            if cost_col:
+                sector_cost = group[cost_col].sum(skipna=True, min_count=1)
+                entry["total_cost"] = float(sector_cost) if pd.notna(sector_cost) else None
+            sector_breakdown[str(sector)] = entry
+
     total_cost = None
     if cost_col:
         total = workorders_df[cost_col].sum(skipna=True, min_count=1)
@@ -261,8 +270,10 @@ def _aggregate_workorders(workorders_df):
         "work_order_count": int(len(workorders_df)),
         "status_counts": status_counts,
         "type_breakdown": type_breakdown,
+        "sector_breakdown": sector_breakdown,
         "top_10_by_cost": top_work_orders,
         "total_cost": total_cost,
+        "cost_column": cost_col,
     }
 
 

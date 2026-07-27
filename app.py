@@ -106,6 +106,10 @@ def render_sidebar(board_data):
         fuzzy = quality.get("fuzzy_normalized_count", 0)
         st.sidebar.caption(f"Unparseable dates: {unparseable} · Fuzzy-normalized values: {fuzzy}")
 
+        empty_columns = quality.get("empty_columns") or []
+        if empty_columns:
+            st.sidebar.caption(f"Empty/unused columns ({len(empty_columns)}): {', '.join(empty_columns)}")
+
     st.sidebar.divider()
     if st.sidebar.button("Refresh data", use_container_width=True):
         _load_board_cached.clear()

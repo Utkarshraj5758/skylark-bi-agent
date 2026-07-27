@@ -20,9 +20,9 @@ agent.py / leadership.py  →  Groq LLM (llama-3.3-70b-versatile)
 
 ## Features
 
-- **Conversational BI** — ask founder-level questions in plain English
-- **Data resilience** — handles null values, inconsistent dates, currency formats, fuzzy category names
-- **Data quality panel** — sidebar shows null % per column, unparseable dates, fuzzy-normalized values
+- **Conversational BI** — ask founder-level questions in plain English, across both boards
+- **Data resilience** — resolves real columns past empty decoys (via alias + fill-rate), parses JS-style dates, normalizes masked-INR currency, and canonicalizes the boards' actual sector/stage/status vocabularies (fuzzy only repairs typos, never merges distinct stages)
+- **Data quality panel** — sidebar shows null % per column, unparseable dates, fuzzy-normalized values, and empty/unused columns
 - **Leadership brief** — type "generate leadership brief" for an executive summary
 - **Live Monday data** — never hardcoded; fetches and normalizes on startup with 5-minute cache
 
@@ -77,8 +77,11 @@ streamlit run app.py
 
 ## Sample Queries
 
-- "How's our pipeline looking?"
-- "Which sector has the most deals?"
-- "Show me at-risk deals"
-- "What's the work order throughput this month?"
+- "What's our total pipeline value and how does it break down by stage?"
+- "How's our pipeline looking for the renewables sector?" (queries both boards)
+- "Which sector has the most deals, and which has the most value?"
+- "Show me at-risk deals" (stalled / on-hold / missing close date)
+- "What's our work order completion rate and total billed cost?"
 - "generate leadership brief"
+
+> Monetary figures are masked INR (₹) — relative values, not exact revenue.

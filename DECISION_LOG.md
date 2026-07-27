@@ -6,7 +6,9 @@
 - **Personal API token** is acceptable for read-only Monday.com access in a prototype context.
 - **Sample data is small enough** (~344 deals, ~175 work orders) to load fully into memory and pre-aggregate before passing to the LLM — no streaming or chunking needed.
 - **Deal names** (Naruto, Sasuke, Sakura) are anonymized client placeholders in the real-world data, not test data — treated as valid records.
-- **"Sector"** and **"Region"** are treated as equivalent grouping dimensions since the data uses both inconsistently.
+- **"Sector"** and **"Region"** are distinct dimensions: `Region` (Asia/Europe/…) is geography, `Sector/service` (Mining/Renewables/…) is industry. Sectoral BI uses `Sector/service`; Region is preserved but not aggregated by default.
+- **Monetary values are masked INR.** The boards expose only masked Rupee amounts (`Masked Deal value`, `Amount in Rupees … (Masked)`); the agent labels all figures with ₹ and flags them as relative/masked, never exact revenue.
+- **Empty decoy columns exist.** The boards ship blank columns whose titles collide with the obvious metric (`Deal Value`, `Stage`, `Status`, `Cost`) while the real data lives in differently-named populated columns — the agent must not bind to the blanks.
 
 ## Trade-offs Chosen and Why
 
@@ -16,7 +18,10 @@
 | Agent pattern | Load-and-analyze | Tool-calling agent | More reliable for small boards; tool-calling adds debugging overhead with no benefit at this data size |
 | LLM payload | Pre-aggregated summaries | Raw row JSON | 21x payload reduction (55,285 → 2,612 chars); prevents context_length_exceeded errors and scales to larger boards |
 | Data typing on import | Leave messy columns as Text | Force Monday column types | Forcing types silently drops malformed rows; Text preserves everything for the normalizer to handle |
-| Fuzzy matching threshold | 85% WRatio with default_process | Exact match only | Empirically verified: "energy sector" scores 90 with processor, only 75 without — threshold catches real variants without over-matching |
+| Column resolution | Alias map + non-null fill-rate tiebreak | First keyword-substring match | The boards contain empty decoy columns (`Deal Value`, `Stage`, `Status`, `Cost`) that shadow the real populated ones; first-match binds to the blanks and zeroes out every metric. Resolving by real column name, then by highest fill rate, is robust to that and to future schema drift |
+| Category vocabulary | Real board values (`A. Lead Generated`, `Mining`, …) | Generic guessed vocabulary | A generic list (`Lead`, `Qualified`, …) fuzzy-collapsed distinct stages — `A. Lead Generated` and `B. Sales Qualified Leads` both mapped to `Lead`. Using the actual vocabulary makes exact matching the norm; fuzzy (raised to 90) only repairs true typos and can't merge two real stages |
+| Date parsing | Strip trailing `(…)` timezone descriptor before parsing | dateutil defaults | Monday returns JS `Date.toString()` values ending in `(Coordinated Universal Time)`, which dateutil rejects — every date was tagged UNPARSEABLE until stripped |
+| Empty-column caveats | Report 100%-null columns separately | Mix into null-% caveats | Listing empty decoys as "100% null" misleads the reader into thinking a metric is unavailable when the agent reads it from another column |
 | LLM provider | Groq (llama-3.3-70b-versatile) | Anthropic Claude | Free tier available; OpenAI-compatible API made the switch a 30-minute change; same prompt quality for BI queries |
 
 ## What I'd Do Differently With More Time
