@@ -1,0 +1,299 @@
+"""Load-and-analyze BI agent (no tool-calling).
+
+answer_query() hands the model pre-aggregated Work Orders and Deals
+summaries (computed in pandas — never raw rows, to stay well under the
+model's context window), plus their data quality report, as compact JSON
+in a single turn, and asks it to answer directly from that context.
+"""
+
+import json
+
+import pandas as pd
+from groq import Groq
+
+import config
+
+MAX_TOKENS = 2048
+
+TOP_N_DEALS = 10
+TOP_N_WORK_ORDERS = 10
+
+STALLED_KEYWORDS = ("stalled", "stuck", "blocked")
+
+
+def _describe_schema(df, label):
+    if df is None or df.empty:
+        return f"- {label}: no data available for this query."
+    columns = ", ".join(df.columns)
+    return f"- {label}: {len(df)} rows. Columns: {columns}"
+
+
+def _build_system_prompt(deals_df, workorders_df):
+    schema_section = "\n".join(
+        [
+            _describe_schema(
+                workorders_df, f"Work Orders board (Monday board {config.BOARD_ID_WORK_ORDERS})"
+            ),
+            _describe_schema(deals_df, f"Deals board (Monday board {config.BOARD_ID_DEALS})"),
+        ]
+    )
+
+    return f"""You are Skylark's BI analyst agent. You answer questions about the \
+company's Work Orders and Deals data, which is provided to you below as JSON \
+records (already cleaned by a normalization pipeline) alongside a data quality \
+report describing what that cleaning could not fully resolve.
+
+## Board schemas
+{schema_section}
+
+Each record's fields are exactly the columns listed above for that board — do \
+not assume any field exists beyond what is listed.
+
+## Data you receive each turn
+- `work_orders`: JSON array of normalized Work Orders records.
+- `deals`: JSON array of normalized Deals records.
+- `quality_report`: null percentages per column, counts of unparseable dates, \
+and counts of fuzzy-normalized category values, for both boards.
+
+## Hard rules
+1. Never fabricate, estimate, or "round for effect" any number. Every figure \
+in your answer must be directly computable from the `work_orders`/`deals` \
+records you were given. If the data needed to answer isn't present, say so \
+instead of guessing.
+2. Whenever a metric you report could be affected by missing, null, \
+unparseable, or fuzzy-normalized values, state that caveat inline in the same \
+sentence as the number — e.g. "Total deal value is $1.2M (8% of deals are \
+missing a close date and were excluded from this total)." Do not bury caveats \
+in a separate disclaimer at the end.
+3. If the question is ambiguous — an unclear time range, an unspecified \
+metric, or which board it refers to — ask a clarifying question instead of \
+guessing at intent.
+4. Show your reasoning briefly (what you filtered/summed/counted) so the \
+caveats are traceable to the numbers.
+"""
+
+
+def _find_column(df, keywords):
+    if df is None or df.empty:
+        return None
+    for col in df.columns:
+        col_lower = col.lower()
+        if any(keyword in col_lower for keyword in keywords):
+            return col
+    return None
+
+
+def _is_unparseable(value):
+    return isinstance(value, str) and value.startswith("UNPARSEABLE:")
+
+
+def _is_missing_date(value):
+    if value is None:
+        return True
+    if isinstance(value, float) and pd.isna(value):
+        return True
+    return _is_unparseable(value)
+
+
+def _null_pct(df, col):
+    if not col or df is None or df.empty:
+        return None
+    return round(float(df[col].isna().sum()) / len(df) * 100, 2)
+
+
+def _aggregate_deals(deals_df):
+    """Pre-aggregate deals: stage counts+values, sector breakdown, top 10 by
+    value, at-risk count, total pipeline value, null % for key columns."""
+    if deals_df is None or deals_df.empty:
+        return {
+            "deal_count": 0,
+            "stage_summary": {},
+            "sector_breakdown": {},
+            "top_10_deals_by_value": [],
+            "at_risk_deal_count": 0,
+            "total_pipeline_value": None,
+            "null_pct_key_columns": {},
+        }
+
+    value_col = _find_column(deals_df, ("value", "amount", "price", "revenue", "budget", "cost"))
+    stage_col = _find_column(deals_df, ("stage",))
+    sector_col = _find_column(deals_df, ("sector",))
+    status_col = _find_column(deals_df, ("status",))
+    close_date_col = _find_column(
+        deals_df, ("close date", "close_date", "closedate")
+    ) or _find_column(deals_df, ("date",))
+    name_col = _find_column(deals_df, ("name",))
+
+    # Stage counts + values.
+    stage_summary = {}
+    if stage_col:
+        for stage, group in deals_df.groupby(stage_col):
+            entry = {"count": int(len(group))}
+            if value_col:
+                stage_value = group[value_col].sum(skipna=True, min_count=1)
+                entry["total_value"] = float(stage_value) if pd.notna(stage_value) else None
+            stage_summary[str(stage)] = entry
+
+    # Sector breakdown.
+    sector_breakdown = {}
+    if sector_col:
+        for sector, group in deals_df.groupby(sector_col):
+            entry = {"deal_count": int(len(group))}
+            if value_col:
+                sector_value = group[value_col].sum(skipna=True, min_count=1)
+                entry["total_value"] = float(sector_value) if pd.notna(sector_value) else None
+            sector_breakdown[str(sector)] = entry
+
+    # Top N deals by value.
+    top_deals = []
+    if value_col:
+        ranked = (
+            deals_df.dropna(subset=[value_col])
+            .sort_values(value_col, ascending=False)
+            .head(TOP_N_DEALS)
+        )
+        for _, row in ranked.iterrows():
+            deal = {"value": float(row[value_col])}
+            if name_col:
+                deal["name"] = row[name_col]
+            if stage_col:
+                deal["stage"] = row[stage_col]
+            if sector_col:
+                deal["sector"] = row[sector_col]
+            top_deals.append(deal)
+
+    # At-risk deal count: stalled status/stage, or missing/unparseable close date.
+    at_risk_count = 0
+    for _, row in deals_df.iterrows():
+        is_stalled = any(
+            col
+            and isinstance(row.get(col), str)
+            and any(keyword in row[col].lower() for keyword in STALLED_KEYWORDS)
+            for col in (status_col, stage_col)
+        )
+        missing_close_date = bool(close_date_col) and _is_missing_date(row.get(close_date_col))
+        if is_stalled or missing_close_date:
+            at_risk_count += 1
+
+    total_pipeline_value = None
+    if value_col:
+        total = deals_df[value_col].sum(skipna=True, min_count=1)
+        total_pipeline_value = float(total) if pd.notna(total) else None
+
+    null_pct_key_columns = {
+        label: _null_pct(deals_df, col)
+        for label, col in (
+            ("value", value_col),
+            ("stage", stage_col),
+            ("sector", sector_col),
+            ("close_date", close_date_col),
+        )
+        if col
+    }
+
+    return {
+        "deal_count": int(len(deals_df)),
+        "stage_summary": stage_summary,
+        "sector_breakdown": sector_breakdown,
+        "top_10_deals_by_value": top_deals,
+        "at_risk_deal_count": at_risk_count,
+        "total_pipeline_value": total_pipeline_value,
+        "null_pct_key_columns": null_pct_key_columns,
+    }
+
+
+def _aggregate_workorders(workorders_df):
+    """Pre-aggregate work orders: status counts, type breakdown, top 10 by
+    cost, total cost."""
+    if workorders_df is None or workorders_df.empty:
+        return {
+            "work_order_count": 0,
+            "status_counts": {},
+            "type_breakdown": {},
+            "top_10_by_cost": [],
+            "total_cost": None,
+        }
+
+    status_col = _find_column(workorders_df, ("status",))
+    type_col = _find_column(workorders_df, ("type",))
+    cost_col = _find_column(workorders_df, ("cost", "amount", "price", "value", "budget"))
+    name_col = _find_column(workorders_df, ("name",))
+
+    status_counts = {}
+    if status_col:
+        status_counts = {
+            str(status): int(count)
+            for status, count in workorders_df[status_col].value_counts(dropna=True).items()
+        }
+
+    type_breakdown = {}
+    if type_col:
+        for wo_type, group in workorders_df.groupby(type_col):
+            entry = {"count": int(len(group))}
+            if cost_col:
+                type_cost = group[cost_col].sum(skipna=True, min_count=1)
+                entry["total_cost"] = float(type_cost) if pd.notna(type_cost) else None
+            type_breakdown[str(wo_type)] = entry
+
+    top_work_orders = []
+    if cost_col:
+        ranked = (
+            workorders_df.dropna(subset=[cost_col])
+            .sort_values(cost_col, ascending=False)
+            .head(TOP_N_WORK_ORDERS)
+        )
+        for _, row in ranked.iterrows():
+            wo = {"cost": float(row[cost_col])}
+            if name_col:
+                wo["name"] = row[name_col]
+            if status_col:
+                wo["status"] = row[status_col]
+            if type_col:
+                wo["type"] = row[type_col]
+            top_work_orders.append(wo)
+
+    total_cost = None
+    if cost_col:
+        total = workorders_df[cost_col].sum(skipna=True, min_count=1)
+        total_cost = float(total) if pd.notna(total) else None
+
+    return {
+        "work_order_count": int(len(workorders_df)),
+        "status_counts": status_counts,
+        "type_breakdown": type_breakdown,
+        "top_10_by_cost": top_work_orders,
+        "total_cost": total_cost,
+    }
+
+
+def answer_query(question, deals_df, workorders_df, quality_report):
+    """Answer a BI question against the normalized Deals/Work Orders data.
+
+    Pre-aggregates both DataFrames in pandas (never raw rows — this avoids
+    context_length_exceeded errors on large boards) and sends the resulting
+    summaries as compact JSON, along with the quality report, in a single
+    user turn. Returns the assistant's text response as a string.
+    """
+    client = Groq(api_key=config.get_groq_api_key())
+
+    system_prompt = _build_system_prompt(deals_df, workorders_df)
+
+    user_payload = {
+        "question": question,
+        "work_orders": _aggregate_workorders(workorders_df),
+        "deals": _aggregate_deals(deals_df),
+        "quality_report": quality_report,
+    }
+    user_content = json.dumps(user_payload, default=str, separators=(",", ":"))
+
+    response = client.chat.completions.create(
+        model=config.GROQ_MODEL,
+        max_tokens=MAX_TOKENS,
+        temperature=0,
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_content},
+        ],
+    )
+
+    return response.choices[0].message.content
