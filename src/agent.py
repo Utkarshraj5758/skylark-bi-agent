@@ -18,7 +18,9 @@ from src.normalize import (
     resolve_column,
 )
 
-MAX_TOKENS = 2048
+# Kept modest so the Groq free tier's daily token budget stretches across many
+# queries — answers with caveats comfortably fit well under this.
+MAX_TOKENS = 1024
 
 TOP_N_DEALS = 10
 TOP_N_WORK_ORDERS = 10

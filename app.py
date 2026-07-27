@@ -138,7 +138,17 @@ def handle_user_message(prompt, board_data):
             with st.spinner("Thinking..."):
                 return answer_query(prompt, deals_df, workorders_df, combined_quality)
     except Exception as exc:  # noqa: BLE001 - never let an LLM/API failure crash the app
-        st.error(f"Something went wrong answering that: {exc}")
+        message = str(exc)
+        lowered = message.lower()
+        if "429" in message or "rate limit" in lowered or "rate_limit" in lowered:
+            st.warning(
+                "⏳ The language model's free-tier usage limit was reached. This is a "
+                "hosting quota, not a data problem — please wait a minute and try again, "
+                "or ask one question at a time. (Your Monday data loaded fine — see the "
+                "sidebar.)"
+            )
+        else:
+            st.error(f"Something went wrong answering that: {message}")
         return None
 
 
