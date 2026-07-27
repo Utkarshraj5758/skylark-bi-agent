@@ -148,7 +148,9 @@ def handle_user_message(prompt, board_data):
                 "sidebar.)"
             )
         else:
-            st.error(f"Something went wrong answering that: {message}")
+            st.error("Something went wrong answering that — see technical details below.")
+        with st.expander("Technical details"):
+            st.code(message)
         return None
 
 

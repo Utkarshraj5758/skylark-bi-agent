@@ -88,9 +88,9 @@ def chat(system_prompt, user_content, max_tokens=1024, temperature=0):
     """Send one system+user turn and return the assistant's text.
 
     Tries the primary provider, then falls back to the next configured one on
-    a rate-limit error (and, defensively, on other transient failures). Raises
-    the last error only if every configured provider fails, so the caller's
-    error handler can surface a single meaningful message.
+    a rate-limit error (and, defensively, on other transient failures). If
+    every configured provider fails, raises a RuntimeError summarizing each
+    provider's own error so the caller can surface exactly what went wrong.
     """
     providers = _provider_order()
     if not providers:
@@ -99,13 +99,11 @@ def chat(system_prompt, user_content, max_tokens=1024, temperature=0):
             "to your secrets."
         )
 
-    for i, provider in enumerate(providers):
-        is_last = i == len(providers) - 1
+    errors = []
+    for provider in providers:
         try:
             return _CALLERS[provider](system_prompt, user_content, max_tokens, temperature)
-        except Exception:  # noqa: BLE001
-            # A rate limit (or any transient failure) on a non-final provider
-            # falls through to the next; the final provider's error propagates
-            # to the caller's handler.
-            if is_last:
-                raise
+        except Exception as exc:  # noqa: BLE001 - try the next provider, remember why
+            errors.append(f"{provider}: {exc}")
+
+    raise RuntimeError("All LLM providers failed -> " + " | ".join(errors))
