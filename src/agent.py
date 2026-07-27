@@ -9,9 +9,9 @@ in a single turn, and asks it to answer directly from that context.
 import json
 
 import pandas as pd
-from groq import Groq
 
 import config
+from src import llm
 from src.normalize import (
     DEAL_COLUMN_ALIASES,
     WORK_ORDER_COLUMN_ALIASES,
@@ -308,8 +308,6 @@ def answer_query(question, deals_df, workorders_df, quality_report):
     summaries as compact JSON, along with the quality report, in a single
     user turn. Returns the assistant's text response as a string.
     """
-    client = Groq(api_key=config.get_groq_api_key())
-
     system_prompt = _build_system_prompt(deals_df, workorders_df)
 
     user_payload = {
@@ -320,14 +318,4 @@ def answer_query(question, deals_df, workorders_df, quality_report):
     }
     user_content = json.dumps(user_payload, default=str, separators=(",", ":"))
 
-    response = client.chat.completions.create(
-        model=config.GROQ_MODEL,
-        max_tokens=MAX_TOKENS,
-        temperature=0,
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_content},
-        ],
-    )
-
-    return response.choices[0].message.content
+    return llm.chat(system_prompt, user_content, max_tokens=MAX_TOKENS, temperature=0)

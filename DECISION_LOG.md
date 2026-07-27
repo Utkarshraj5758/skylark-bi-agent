@@ -22,7 +22,7 @@
 | Category vocabulary | Real board values (`A. Lead Generated`, `Mining`, …) | Generic guessed vocabulary | A generic list (`Lead`, `Qualified`, …) fuzzy-collapsed distinct stages — `A. Lead Generated` and `B. Sales Qualified Leads` both mapped to `Lead`. Using the actual vocabulary makes exact matching the norm; fuzzy (raised to 90) only repairs true typos and can't merge two real stages |
 | Date parsing | Strip trailing `(…)` timezone descriptor before parsing | dateutil defaults | Monday returns JS `Date.toString()` values ending in `(Coordinated Universal Time)`, which dateutil rejects — every date was tagged UNPARSEABLE until stripped |
 | Empty-column caveats | Report 100%-null columns separately | Mix into null-% caveats | Listing empty decoys as "100% null" misleads the reader into thinking a metric is unavailable when the agent reads it from another column |
-| LLM provider | Groq (llama-3.3-70b-versatile) | Anthropic Claude | Free tier available; OpenAI-compatible API made the switch a 30-minute change; same prompt quality for BI queries |
+| LLM provider | Gemini 2.0 Flash primary, Groq llama-3.3-70b fallback | Single provider | Both have free tiers and OpenAI-compatible APIs, so a thin `llm.py` shim routes to either and auto-fails-over on a rate-limit/quota error — one provider's daily cap can't take the hosted demo down. Gemini leads for its larger free daily budget and stronger numeric reasoning (cleaner "top sector" ranking) |
 
 ## What I'd Do Differently With More Time
 

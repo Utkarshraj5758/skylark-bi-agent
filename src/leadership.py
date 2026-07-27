@@ -9,9 +9,9 @@ to Groq, which formats the structured markdown brief.
 import json
 
 import pandas as pd
-from groq import Groq
 
 import config
+from src import llm
 from src.normalize import (
     DEAL_COLUMN_ALIASES,
     WORK_ORDER_COLUMN_ALIASES,
@@ -245,11 +245,9 @@ def generate_brief(deals_df, workorders_df, quality_report):
 
     Deals/Work Orders data is fully pre-aggregated in pandas (pipeline value
     by stage, sector breakdown, top 3 deals, at-risk deals, throughput)
-    before anything is sent to Groq — raw rows never leave this function.
+    before anything is sent to the LLM — raw rows never leave this function.
     Returns the assistant's markdown text as a string.
     """
-    client = Groq(api_key=config.get_groq_api_key())
-
     payload = {
         "deals_summary": _aggregate_deals(deals_df),
         "work_order_summary": _aggregate_workorders(workorders_df),
@@ -257,14 +255,6 @@ def generate_brief(deals_df, workorders_df, quality_report):
     }
     user_content = json.dumps(payload, default=str, separators=(",", ":"))
 
-    response = client.chat.completions.create(
-        model=config.GROQ_MODEL,
-        max_tokens=MAX_TOKENS,
-        temperature=0,
-        messages=[
-            {"role": "system", "content": _build_system_prompt()},
-            {"role": "user", "content": user_content},
-        ],
+    return llm.chat(
+        _build_system_prompt(), user_content, max_tokens=MAX_TOKENS, temperature=0
     )
-
-    return response.choices[0].message.content

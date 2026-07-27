@@ -15,8 +15,25 @@ BOARD_ID_DEALS = 5030218208
 MONDAY_API_URL = "https://api.monday.com/v2"
 MONDAY_API_VERSION = "2024-10"
 
-# --- Groq (OpenAI-compatible API) ------------------------------------------
+# --- LLM providers ---------------------------------------------------------
+# Primary provider; falls back to Groq automatically on rate-limit/failure.
+# Override with the LLM_PROVIDER secret ("gemini" or "groq").
+DEFAULT_LLM_PROVIDER = "gemini"
+
+# Groq (OpenAI-compatible API)
 GROQ_MODEL = "llama-3.3-70b-versatile"
+
+# Google Gemini via its OpenAI-compatible endpoint
+GEMINI_MODEL = "gemini-2.0-flash"
+GEMINI_API_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+
+
+def get_llm_provider() -> str:
+    """Selected primary provider, lowercased. Defaults to Gemini."""
+    try:
+        return str(st.secrets["LLM_PROVIDER"]).strip().lower()
+    except (KeyError, FileNotFoundError):
+        return DEFAULT_LLM_PROVIDER
 
 # --- Networking / resilience ----------------------------------------------
 REQUEST_TIMEOUT_SECONDS = 30
@@ -34,9 +51,29 @@ def _get_secret(key: str) -> str:
         ) from exc
 
 
+def _get_secret_optional(key: str):
+    """Return a secret if present, else None (no exception)."""
+    try:
+        return st.secrets[key]
+    except (KeyError, FileNotFoundError):
+        return None
+
+
 def get_monday_api_key() -> str:
     return _get_secret("MONDAY_API_KEY")
 
 
 def get_groq_api_key() -> str:
     return _get_secret("GROQ_API_KEY")
+
+
+def get_groq_api_key_optional():
+    return _get_secret_optional("GROQ_API_KEY")
+
+
+def get_gemini_api_key() -> str:
+    return _get_secret("GEMINI_API_KEY")
+
+
+def get_gemini_api_key_optional():
+    return _get_secret_optional("GEMINI_API_KEY")
