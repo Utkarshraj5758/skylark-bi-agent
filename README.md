@@ -1,0 +1,84 @@
+# Skylark BI Agent
+
+A conversational business intelligence agent for founder-level queries across Monday.com boards.
+
+## Architecture
+
+```
+User (Streamlit Chat UI)
+        ↓
+    app.py  ←→  st.cache_data (5 min TTL)
+        ↓
+monday_client.py  →  Monday.com GraphQL API v2
+        ↓
+normalize.py  →  Clean DataFrames + Quality Report
+        ↓
+agent.py / leadership.py  →  Groq LLM (llama-3.3-70b-versatile)
+        ↓
+    Answer with inline caveats
+```
+
+## Features
+
+- **Conversational BI** — ask founder-level questions in plain English
+- **Data resilience** — handles null values, inconsistent dates, currency formats, fuzzy category names
+- **Data quality panel** — sidebar shows null % per column, unparseable dates, fuzzy-normalized values
+- **Leadership brief** — type "generate leadership brief" for an executive summary
+- **Live Monday data** — never hardcoded; fetches and normalizes on startup with 5-minute cache
+
+## Monday.com Setup
+
+1. Create two boards: `Work Orders` and `Deals`
+2. Import CSVs via board menu → Import data → CSV
+3. Set messy columns to **Text** type during import (do not force types — silently drops bad rows)
+4. Note both board IDs from the URL (`/boards/<ID>`)
+5. Generate API token: avatar → Developers → My Access Tokens
+
+## Configuration
+
+Create `.streamlit/secrets.toml` (never commit this file):
+
+```toml
+MONDAY_API_KEY = "your_monday_personal_token"
+GROQ_API_KEY = "your_groq_api_key"
+```
+
+Update board IDs in `config.py`:
+
+```python
+BOARD_ID_WORK_ORDERS = your_work_orders_board_id
+BOARD_ID_DEALS = your_deals_board_id
+```
+
+## Local Setup
+
+```bash
+pip install -r requirements.txt
+streamlit run app.py
+```
+
+## Deploy (Streamlit Community Cloud)
+
+1. Push repo to GitHub (verify secrets.toml is gitignored first)
+2. Go to share.streamlit.io → New app
+3. Select repo, branch: main, file: app.py
+4. Add secrets in Advanced settings
+5. Deploy — live URL in ~3 minutes
+
+## Tech Stack
+
+| Component | Choice | Reason |
+|---|---|---|
+| UI | Streamlit | Chat UI + deploy in one tool |
+| LLM | Groq llama-3.3-70b | Free tier, OpenAI-compatible |
+| Data | pandas + rapidfuzz | Normalization + fuzzy matching |
+| Monday | GraphQL v2 | Paginated, typed queries |
+| Deploy | Streamlit Community Cloud | Free, GitHub-connected |
+
+## Sample Queries
+
+- "How's our pipeline looking?"
+- "Which sector has the most deals?"
+- "Show me at-risk deals"
+- "What's the work order throughput this month?"
+- "generate leadership brief"
