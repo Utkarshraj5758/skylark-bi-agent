@@ -80,6 +80,13 @@ def _aggregate_deals(deals_df):
                 sector_total = group[value_col].sum(skipna=True, min_count=1)
                 entry["total_value"] = float(sector_total) if pd.notna(sector_total) else None
             sector_breakdown[str(sector)] = entry
+        sector_breakdown = dict(
+            sorted(
+                sector_breakdown.items(),
+                key=lambda kv: (kv[1].get("total_value") is not None, kv[1].get("total_value") or 0),
+                reverse=True,
+            )
+        )
 
     # Top 3 deals by value.
     top_3_deals = []

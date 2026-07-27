@@ -79,6 +79,9 @@ caveats are traceable to the numbers.
 with ₹ and note they are masked/relative values, not exact revenue. Deal \
 values come from the "Masked Deal value" column and work order costs from a \
 masked Rupee amount column.
+6. The `sector_breakdown` objects are already sorted in descending order of \
+value. When you rank or list "top" sectors, preserve that given order exactly \
+— read them off in the order provided; do not re-sort them yourself.
 """
 
 
@@ -98,6 +101,22 @@ def _null_pct(df, col):
     if not col or df is None or df.empty:
         return None
     return round(float(df[col].isna().sum()) / len(df) * 100, 2)
+
+
+def _sort_by_value(breakdown, value_key):
+    """Return the breakdown dict ordered by `value_key` descending (None last).
+
+    The model tends to preserve the order it is given and is unreliable at
+    sorting numbers itself, so ranking answers ("which sector is biggest")
+    are more accurate when the payload is pre-sorted.
+    """
+    return dict(
+        sorted(
+            breakdown.items(),
+            key=lambda kv: (kv[1].get(value_key) is not None, kv[1].get(value_key) or 0),
+            reverse=True,
+        )
+    )
 
 
 def _aggregate_deals(deals_df):
@@ -140,6 +159,7 @@ def _aggregate_deals(deals_df):
                 sector_value = group[value_col].sum(skipna=True, min_count=1)
                 entry["total_value"] = float(sector_value) if pd.notna(sector_value) else None
             sector_breakdown[str(sector)] = entry
+        sector_breakdown = _sort_by_value(sector_breakdown, "total_value")
 
     # Top N deals by value.
     top_deals = []
@@ -260,6 +280,7 @@ def _aggregate_workorders(workorders_df):
                 sector_cost = group[cost_col].sum(skipna=True, min_count=1)
                 entry["total_cost"] = float(sector_cost) if pd.notna(sector_cost) else None
             sector_breakdown[str(sector)] = entry
+        sector_breakdown = _sort_by_value(sector_breakdown, "total_cost")
 
     total_cost = None
     if cost_col:
