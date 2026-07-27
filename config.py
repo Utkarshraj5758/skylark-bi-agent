@@ -16,9 +16,12 @@ MONDAY_API_URL = "https://api.monday.com/v2"
 MONDAY_API_VERSION = "2024-10"
 
 # --- LLM providers ---------------------------------------------------------
-# Primary provider; falls back to Groq automatically on rate-limit/failure.
-# Override with the LLM_PROVIDER secret ("gemini" or "groq").
-DEFAULT_LLM_PROVIDER = "gemini"
+# Primary provider; falls back to the other automatically on rate-limit/
+# failure. Override with the LLM_PROVIDER secret ("gemini" or "groq").
+# Default is Groq: it has a working free tier everywhere, whereas Gemini's
+# free tier is region-restricted (returns quota limit 0 where unavailable).
+# Set LLM_PROVIDER="gemini" only if your Google account has free-tier quota.
+DEFAULT_LLM_PROVIDER = "groq"
 
 # Groq (OpenAI-compatible API)
 GROQ_MODEL = "llama-3.3-70b-versatile"
@@ -26,7 +29,7 @@ GROQ_MODEL = "llama-3.3-70b-versatile"
 # Google Gemini via its OpenAI-compatible endpoint. Free-tier quota varies by
 # model and account/region (some models return limit 0), so the model is
 # overridable via a GEMINI_MODEL secret without a code change.
-DEFAULT_GEMINI_MODEL = "gemini-1.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 GEMINI_API_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
 

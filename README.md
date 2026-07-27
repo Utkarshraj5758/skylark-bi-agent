@@ -13,7 +13,7 @@ monday_client.py  →  Monday.com GraphQL API v2
         ↓
 normalize.py  →  Clean DataFrames + Quality Report
         ↓
-agent.py / leadership.py  →  llm.py  →  Gemini (primary) / Groq (fallback)
+agent.py / leadership.py  →  llm.py  →  Groq (default) / Gemini (optional)
         ↓
     Answer with inline caveats
 ```
@@ -41,14 +41,18 @@ Create `.streamlit/secrets.toml` (never commit this file):
 ```toml
 MONDAY_API_KEY = "your_monday_personal_token"
 
-# LLM: "gemini" (default) or "groq". Falls back to the other on rate limits.
-LLM_PROVIDER   = "gemini"
-GEMINI_API_KEY = "your_gemini_api_key"   # free: https://aistudio.google.com/app/apikey
-GROQ_API_KEY   = "your_groq_api_key"     # free: https://console.groq.com  (fallback)
+# LLM: "groq" (default) or "gemini". Falls back to the other on rate limits.
+LLM_PROVIDER   = "groq"
+GROQ_API_KEY   = "your_groq_api_key"     # free: https://console.groq.com
+GEMINI_API_KEY = "your_gemini_api_key"   # optional: https://aistudio.google.com/app/apikey
+# GEMINI_MODEL = "gemini-2.5-flash"      # optional model override
 ```
 
-Provide at least one of `GEMINI_API_KEY` / `GROQ_API_KEY`; providing both enables
-automatic failover so a single provider's daily quota can't take the agent down.
+Groq is the default because its free tier works everywhere; **Gemini's free
+tier is region-restricted** (returns quota `limit: 0` where unavailable), so
+enable `LLM_PROVIDER="gemini"` only if your Google account has free-tier quota.
+Provide at least one of `GROQ_API_KEY` / `GEMINI_API_KEY`; providing both
+enables automatic failover so one provider's daily quota can't take the agent down.
 
 Update board IDs in `config.py`:
 
@@ -77,7 +81,7 @@ streamlit run app.py
 | Component | Choice | Reason |
 |---|---|---|
 | UI | Streamlit | Chat UI + deploy in one tool |
-| LLM | Gemini 2.0 Flash (primary) + Groq llama-3.3-70b (fallback) | Both free-tier, OpenAI-compatible; auto-failover on rate limits |
+| LLM | Groq llama-3.3-70b (default) + Gemini (optional) | Switchable, OpenAI-compatible; auto-failover on rate limits. Groq default (free tier available everywhere) |
 | Data | pandas + rapidfuzz | Normalization + fuzzy matching |
 | Monday | GraphQL v2 | Paginated, typed queries |
 | Deploy | Streamlit Community Cloud | Free, GitHub-connected |
