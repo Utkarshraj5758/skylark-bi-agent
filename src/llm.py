@@ -40,7 +40,7 @@ def _groq_client():
 
 def _call_gemini(system_prompt, user_content, max_tokens, temperature):
     response = _gemini_client().chat.completions.create(
-        model=config.GEMINI_MODEL,
+        model=config.get_gemini_model(),
         max_tokens=max_tokens,
         temperature=temperature,
         messages=[

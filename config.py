@@ -23,8 +23,10 @@ DEFAULT_LLM_PROVIDER = "gemini"
 # Groq (OpenAI-compatible API)
 GROQ_MODEL = "llama-3.3-70b-versatile"
 
-# Google Gemini via its OpenAI-compatible endpoint
-GEMINI_MODEL = "gemini-2.0-flash"
+# Google Gemini via its OpenAI-compatible endpoint. Free-tier quota varies by
+# model and account/region (some models return limit 0), so the model is
+# overridable via a GEMINI_MODEL secret without a code change.
+DEFAULT_GEMINI_MODEL = "gemini-1.5-flash"
 GEMINI_API_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
 
@@ -34,6 +36,13 @@ def get_llm_provider() -> str:
         return str(st.secrets["LLM_PROVIDER"]).strip().lower()
     except (KeyError, FileNotFoundError):
         return DEFAULT_LLM_PROVIDER
+
+
+def get_gemini_model() -> str:
+    try:
+        return str(st.secrets["GEMINI_MODEL"]).strip()
+    except (KeyError, FileNotFoundError):
+        return DEFAULT_GEMINI_MODEL
 
 # --- Networking / resilience ----------------------------------------------
 REQUEST_TIMEOUT_SECONDS = 30
